@@ -1,0 +1,17 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Runtime output
+logs/*.log
+reports/
+
+# OS / editors
+.DS_Store
+.vscode/
+.idea/
+
+# Personal interview study guide (kept local)
+LEARNING.md

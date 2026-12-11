@@ -1,0 +1,43 @@
+# Run the whole demo with one command:
+#   docker compose up --build
+#
+# On a Mac, Ollama inside Docker has no GPU access and is slow. Faster:
+# run the Ollama app natively and point the container at it:
+#   OLLAMA_URL=http://host.docker.internal:11434 docker compose run --rm --no-deps logsleuth
+
+services:
+  ollama:
+    image: ollama/ollama:latest
+    volumes:
+      - ollama-models:/root/.ollama        # keep downloaded models between runs
+    ports:
+      - "11434:11434"
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # One-shot job: download the model (skipped quickly if it's already there)
+  model-pull:
+    image: ollama/ollama:latest
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["ollama", "pull", "${LOGSLEUTH_MODEL:-qwen2.5:7b}"]
+    depends_on:
+      ollama:
+        condition: service_healthy
+
+  logsleuth:
+    build: .
+    environment:
+      OLLAMA_HOST: ${OLLAMA_URL:-http://ollama:11434}
+      LOGSLEUTH_MODEL: ${LOGSLEUTH_MODEL:-qwen2.5:7b}
+    volumes:
+      - ./reports:/app/reports              # incident reports land on your machine
+    depends_on:
+      model-pull:
+        condition: service_completed_successfully
+
+volumes:
+  ollama-models:

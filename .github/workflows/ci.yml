@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  tests:
+    name: Unit tests (no LLM needed)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - run: python -m pytest -v
+
+  docker:
+    name: Docker image builds and passes tests inside the container
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t logsleuth .
+      - run: docker run --rm logsleuth sh -c "pip install --user -q -r requirements-dev.txt && python -m pytest -q"
+      # Preflight should fail cleanly (exit 1, friendly message) when Ollama isn't there
+      - run: |
+          set +e
+          docker run --rm -e OLLAMA_HOST=http://127.0.0.1:1 logsleuth sh -c "touch logs/app.log && python main.py"
+          code=$?
+          echo "exit code: $code"
+          test "$code" -eq 1
