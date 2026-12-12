@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LogSleuth: AI incident investigator</title>
+<script src="https://cdn.jsdelivr.net/npm/marked@12/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js"></script>
+<style>
+  :root {
+    --bg: #0d1117; --panel: #161b22; --border: #30363d; --text: #e6edf3; --muted: #8b949e;
+    --accent: #58a6ff; --ok: #3fb950; --warn: #d29922; --bad: #f85149;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 30px; margin: 0 0 6px; }
+  .lede { color: var(--muted); margin: 0 0 28px; max-width: 760px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin-bottom: 26px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px;
+          display: flex; flex-direction: column; gap: 8px; }
+  .card h3 { margin: 0; font-size: 17px; }
+  .card p { margin: 0; color: var(--muted); font-size: 14px; flex: 1; }
+  .tag { font: 12px var(--mono); color: var(--muted); }
+  button { background: #238636; color: #fff; border: 0; border-radius: 6px; padding: 9px 14px;
+           font-size: 15px; font-weight: 600; cursor: pointer; }
+  button:hover:not(:disabled) { background: #2ea043; }
+  button:disabled { background: #30363d; color: var(--muted); cursor: not-allowed; }
+  .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 16px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px; min-height: 160px; }
+  .panel h2 { font-size: 15px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 12px; }
+  #timeline { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+  #timeline li { font-size: 14px; border-left: 3px solid var(--border); padding: 2px 0 2px 10px; }
+  #timeline li.step { border-color: var(--accent); }
+  #timeline li.status { color: var(--muted); }
+  #timeline li.error { border-color: var(--bad); color: var(--bad); }
+  #timeline li.cached { border-color: var(--warn); color: var(--warn); }
+  #timeline code { font: 13px var(--mono); color: var(--accent); }
+  #timeline details summary { cursor: pointer; }
+  #timeline pre { white-space: pre-wrap; word-break: break-word; font: 12px/1.45 var(--mono);
+                  background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 8px; margin: 6px 0 0;
+                  max-height: 260px; overflow: auto; color: var(--text); }
+  .placeholder { color: var(--muted); font-size: 14px; }
+  #report { font-size: 15px; }
+  #report h1 { font-size: 20px; } #report h2 { font-size: 16px; margin-top: 18px; }
+  #report table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  #report td, #report th { border: 1px solid var(--border); padding: 5px 8px; vertical-align: top; text-align: left; }
+  #report code { font: 13px var(--mono); background: var(--bg); padding: 1px 4px; border-radius: 4px; }
+  #report blockquote { margin: 0; padding: 8px 12px; border-left: 3px solid var(--ok); background: var(--bg); border-radius: 0 6px 6px 0; }
+  .spinner { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--muted);
+             border-top-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; vertical-align: -1px; margin-right: 6px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .how { margin-top: 30px; color: var(--muted); font-size: 14px; }
+  .how b { color: var(--text); }
+  footer { margin-top: 26px; color: var(--muted); font-size: 13px; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>🔎 LogSleuth</h1>
+  <p class="lede">An AI agent that investigates a broken web service the way an on-call engineer would.
+    Pick an incident below. A small FastAPI service is started with that fault, traffic is sent to it,
+    and the agent works out the root cause with read-only tools, then writes an incident report.</p>
+
+  <div class="cards">
+    <div class="card">
+      <span class="tag">scenario: db</span>
+      <h3>Database outage</h3>
+      <p>The MySQL server isn't running. Every request fails with a 500.</p>
+      <button data-s="db">Investigate</button>
+    </div>
+    <div class="card">
+      <span class="tag">scenario: slow</span>
+      <h3>Slow queries</h3>
+      <p>Requests succeed but each takes about 3 seconds. No errors to grep for.</p>
+      <button data-s="slow">Investigate</button>
+    </div>
+    <div class="card">
+      <span class="tag">scenario: bug</span>
+      <h3>Code bug</h3>
+      <p>A recent change broke one line of the users endpoint.</p>
+      <button data-s="bug">Investigate</button>
+    </div>
+  </div>
+
+  <div class="grid">
+    <section class="panel">
+      <h2>Agent timeline</h2>
+      <ul id="timeline"><li class="placeholder">Pick a scenario to start. A live run takes 1 to 3 minutes on the free model API.</li></ul>
+    </section>
+    <section class="panel">
+      <h2>Incident report</h2>
+      <div id="report"><p class="placeholder">The report appears here when the agent finishes.</p></div>
+    </section>
+  </div>
+
+  <div class="how">
+    <p><b>How it works.</b> The model decides which tool to call next (tail logs, grep errors, check a port or process,
+      hit an endpoint, read the failing source line, search the runbook). Code runs every tool, checks the answer
+      with guardrails (verification done? runbook consulted? any evidence invented?), verifies each piece of evidence
+      against real tool output (✅ / ⚠️), and copies the fix and severity verbatim from the runbook, so the model never
+      writes commands.</p>
+    <p><b>Safety.</b> All tools are read-only, sandboxed to this container, and take no free-text input from visitors.</p>
+  </div>
+  <footer id="footer">Model: loading…</footer>
+</main>
+
+<script>
+const timeline = document.getElementById("timeline");
+const report = document.getElementById("report");
+const buttons = [...document.querySelectorAll("button[data-s]")];
+
+fetch("/health").then(r => r.json()).then(h => {
+  document.getElementById("footer").textContent = `Model: ${h.model} via ${h.provider}.`;
+});
+
+function add(cls, html) {
+  const li = document.createElement("li");
+  li.className = cls;
+  li.innerHTML = html;
+  timeline.appendChild(li);
+  return li;
+}
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+let spinner = null;
+function setSpinner(text) {
+  if (spinner) spinner.remove();
+  spinner = text ? add("status", `<span class="spinner"></span>${esc(text)}`) : null;
+}
+
+function start(name) {
+  buttons.forEach(b => b.disabled = true);
+  timeline.innerHTML = "";
+  report.innerHTML = '<p class="placeholder">Investigating…</p>';
+  const es = new EventSource(`/api/run/${name}`);
+  es.onmessage = msg => {
+    const e = JSON.parse(msg.data);
+    if (e.type === "status") { setSpinner(null); add("status", esc(e.text)); setSpinner("working…"); }
+    else if (e.type === "cached") { add("cached", "⏱ " + esc(e.text)); }
+    else if (e.type === "step") {
+      setSpinner(null);
+      const args = Object.entries(e.args || {}).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(", ");
+      const first = esc((e.result || "").split("\n")[0].slice(0, 140));
+      add("step", `<details><summary><code>${esc(e.tool)}(${esc(args)})</code><br>${first}</summary><pre>${esc(e.result)}</pre></details>`);
+      setSpinner("agent is thinking…");
+    }
+    else if (e.type === "report") {
+      setSpinner(null);
+      report.innerHTML = DOMPurify.sanitize(marked.parse(e.markdown));
+    }
+    else if (e.type === "error") {
+      setSpinner(null);
+      add("error", "✗ " + esc(e.text));
+      report.innerHTML = '<p class="placeholder">No report: the run did not finish.</p>';
+    }
+    else if (e.type === "done") { setSpinner(null); es.close(); buttons.forEach(b => b.disabled = false); }
+  };
+  es.onerror = () => {
+    setSpinner(null);
+    add("error", "✗ Lost connection to the server.");
+    es.close(); buttons.forEach(b => b.disabled = false);
+  };
+}
+buttons.forEach(b => b.addEventListener("click", () => start(b.dataset.s)));
+</script>
+</body>
+</html>

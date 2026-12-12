@@ -16,6 +16,7 @@ import httpx
 import ollama
 
 from agent.agent import DEFAULT_MODEL, Step, investigate
+from agent.llm import LLMError, provider
 from agent.report import render_markdown, save
 from agent.tools import LOG_PATH
 
@@ -28,6 +29,10 @@ def preflight(model: str) -> str | None:
     Failing fast with a clear message beats a stack trace halfway through."""
     if not LOG_PATH.exists():
         return f"Log file not found: {LOG_PATH}\n  Start the demo app first, or set LOGSLEUTH_LOG to your log file."
+    if provider() == "groq":
+        return None if os.getenv("GROQ_API_KEY") else "GROQ_API_KEY is not set. Get a free key at console.groq.com/keys."
+    if provider() != "ollama":
+        return None
     try:
         installed = {m.model for m in ollama.Client(timeout=5).list().models}
     except (ConnectionError, httpx.HTTPError):
@@ -42,7 +47,7 @@ def preflight(model: str) -> str | None:
 def main() -> int:
     p = argparse.ArgumentParser(description="LogSleuth: an AI agent that investigates incidents from logs.")
     p.add_argument("question", nargs="?", default=DEFAULT_QUESTION)
-    p.add_argument("--model", default=DEFAULT_MODEL, help=f"Ollama model (default {DEFAULT_MODEL})")
+    p.add_argument("--model", default=DEFAULT_MODEL, help=f"model name (default {DEFAULT_MODEL})")
     p.add_argument("--max-steps", type=int, default=8, help="maximum model turns before forcing an answer")
     p.add_argument("--no-save", action="store_true", help="print the report without saving it")
     p.add_argument("-v", "--verbose", action="store_true", help="print full tool output")
@@ -53,7 +58,7 @@ def main() -> int:
         print(f"✗ {problem}", file=sys.stderr)
         return 1
 
-    print(f"🔎 LogSleuth  model={a.model}\nQuestion: {a.question}\n")
+    print(f"🔎 LogSleuth  provider={provider()}  model={a.model}\nQuestion: {a.question}\n")
 
     def show(step: Step):
         args = ", ".join(f"{k}={v!r}" for k, v in step.args.items())
@@ -66,6 +71,9 @@ def main() -> int:
     except KeyboardInterrupt:
         print("\nInterrupted.", file=sys.stderr)
         return 130
+    except LLMError as e:
+        print(f"✗ {e}", file=sys.stderr)
+        return 1
     except ollama.ResponseError as e:
         print(f"✗ Ollama error: {e.error}", file=sys.stderr)
         return 1

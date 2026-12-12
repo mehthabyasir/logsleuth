@@ -23,6 +23,8 @@ Fix (from runbook): Start the database again with `python demo_app/mysqld.py` ..
 
 👉 Full example: [docs/sample-report.md](docs/sample-report.md)
 
+**Web demo:** `uvicorn web:app --port 7860`, then pick a scenario and watch the agent's steps stream in live, followed by the report. It's deployed as a Hugging Face Space running on Groq's free API (see [Deploy](#deploy-a-public-demo)).
+
 ---
 
 ## How it works
@@ -97,6 +99,13 @@ On a Mac, Docker can't use the GPU. Run the Ollama app natively instead and poin
 OLLAMA_URL=http://host.docker.internal:11434 docker compose run --rm --no-deps logsleuth
 ```
 
+### Option C: no GPU at all (Groq's free API)
+```bash
+export GROQ_API_KEY=...            # free key from console.groq.com/keys
+python demo.py bug                 # uses openai/gpt-oss-120b on Groq
+uvicorn web:app --port 7860        # or the web demo
+```
+
 ### Use it directly
 ```bash
 python main.py "Why is the users API slow?"
@@ -104,11 +113,27 @@ python main.py --model qwen2.5:3b --max-steps 10 -v
 ```
 | Env var | Default | Purpose |
 |---|---|---|
-| `LOGSLEUTH_MODEL` | `qwen2.5:7b` | Ollama model |
+| `LOGSLEUTH_PROVIDER` | `groq` if `GROQ_API_KEY` is set, else `ollama` | `ollama`, `groq` or `openai` (any OpenAI-compatible API) |
+| `LOGSLEUTH_MODEL` | `qwen2.5:7b` (Ollama) / `openai/gpt-oss-120b` (Groq) | model name |
+| `GROQ_API_KEY` | none | Groq key, for the cloud model |
 | `OLLAMA_HOST` | `http://127.0.0.1:11434` | where Ollama runs |
 | `LOGSLEUTH_LOG` | `logs/app.log` | log file to investigate |
 | `LOGSLEUTH_APP_URL` | `http://127.0.0.1:8000` | app for `check_http` |
 | `LOGSLEUTH_RUNBOOK` | `runbooks/runbook.md` | runbook to search |
+
+---
+
+## Deploy a public demo
+
+The Docker image's default command is the web demo on port 7860, so it runs on Hugging Face Spaces as is:
+```bash
+pip install -r requirements-dev.txt
+hf auth login                      # a WRITE token from huggingface.co/settings/tokens
+python deploy_hf.py                # creates/updates the Space <you>/logsleuth
+```
+Then add `GROQ_API_KEY` as a secret in the Space's settings. To protect the free API quota, the web demo only runs the three fixed scenarios, one at a time, caches each result for 15 minutes, and caps live runs at 12 a day (`LOGSLEUTH_CACHE_SECONDS`, `LOGSLEUTH_MAX_RUNS_PER_DAY`).
+
+The model backend is an adapter ([agent/llm.py](agent/llm.py)): the agent loop is identical for local Ollama and any OpenAI-compatible API.
 
 ---
 
@@ -132,7 +157,7 @@ Results with `qwen2.5:7b` on an M3 MacBook (16 GB): **3/3 correct root causes**,
 pip install -r requirements-dev.txt
 python -m pytest -v
 ```
-These 33 tests run in under a second **without an LLM**. A scripted `FakeClient` replays model replies, so the tests cover the logic: stopping conditions, every guardrail, evidence verification, report rendering, tool sandboxing (path traversal, command injection, remote hosts) and runbook matching. CI runs them on every push, both directly and inside the Docker image.
+These 39 tests run in under a second **without an LLM**. A scripted `FakeClient` replays model replies, so the tests cover the logic: stopping conditions, every guardrail, evidence verification, report rendering, tool sandboxing (path traversal, command injection, remote hosts) and runbook matching. CI runs them on every push, both directly and inside the Docker image.
 
 ---
 
@@ -148,7 +173,10 @@ logsleuth/
 │   ├── agent.py        # the agent loop, guardrails, structured output
 │   └── report.py       # Markdown/JSON incident report
 ├── runbooks/runbook.md # known incidents: symptoms, checks, fix, severity
-├── tests/              # 33 tests, no LLM needed
+├── tests/              # 39 tests, no LLM needed
+├── agent/llm.py        # model backends: Ollama or OpenAI-compatible (Groq)
+├── web.py, web_static/ # web demo with live streaming (Server-Sent Events)
+├── deploy_hf.py        # one-command deploy to Hugging Face Spaces
 ├── main.py             # CLI
 ├── demo.py             # one-command end-to-end demo
 ├── Dockerfile, docker-compose.yml

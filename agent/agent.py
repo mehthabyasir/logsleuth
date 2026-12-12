@@ -26,11 +26,10 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Callable
 
-import ollama
-
+from agent.llm import default_model, make_client
 from agent.tools import TOOL_SCHEMAS, TOOLS, run_tool, runbook_sections
 
-DEFAULT_MODEL = os.getenv("LOGSLEUTH_MODEL", "qwen2.5:7b")   # qwen2.5:3b is faster but less reliable
+DEFAULT_MODEL = default_model()   # local: qwen2.5:7b via Ollama; cloud: openai/gpt-oss-120b via Groq
 
 SYSTEM_PROMPT = """You are LogSleuth, an on-call site reliability engineer investigating an incident in a Python web service (FastAPI app on port 8000, MySQL database on port 3306).
 
@@ -93,7 +92,7 @@ def investigate(
     on_step: Callable[[Step], None] | None = None,
     client=None,
 ) -> Investigation:
-    client = client or ollama.Client(timeout=180)   # reads OLLAMA_HOST if set
+    client = client or make_client()          # Ollama or Groq, chosen by LOGSLEUTH_PROVIDER
     inv = Investigation(question=question, model=model,
                         started_at=datetime.now().isoformat(timespec="seconds"))
     start = time.time()

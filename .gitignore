@@ -15,3 +15,6 @@ reports/
 
 # Personal interview study guide (kept local)
 LEARNING.md
+
+# Local tools (Railway CLI)
+.tools/

@@ -13,6 +13,7 @@ import socket
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import requests
@@ -47,13 +48,18 @@ def wait_for_app(timeout: float = 10) -> bool:
     return False
 
 
-def run_scenario(name: str, extra_args: list[str]) -> int:
+class ScenarioError(RuntimeError):
+    pass
+
+
+@contextmanager
+def scenario_env(name: str, say=print):
+    """Start the fake DB (unless it's the db-outage scenario) and the app with the
+    scenario's fault, send traffic, yield the status codes, then ALWAYS clean up."""
     sc = SCENARIOS[name]
-    print(f"\n{'#' * 70}\n# Scenario: {name}\n{'#' * 70}")
     for port, what in [(8000, "app"), (3306, "database")]:
         if port_in_use(port):
-            print(f"✗ Port {port} ({what}) is already in use. Stop whatever is running there first.")
-            return 1
+            raise ScenarioError(f"Port {port} ({what}) is already in use. Stop whatever is running there first.")
 
     log = ROOT / "logs" / "app.log"
     log.parent.mkdir(exist_ok=True)
@@ -64,16 +70,15 @@ def run_scenario(name: str, extra_args: list[str]) -> int:
         if sc["start_db"]:
             procs.append(subprocess.Popen([PY, "demo_app/mysqld.py"], cwd=ROOT,
                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
-            print("• fake MySQL started on :3306")
+            say("fake MySQL started on :3306")
         else:
-            print("• fake MySQL NOT started (simulated outage)")
+            say("fake MySQL NOT started (simulated outage)")
         procs.append(subprocess.Popen([PY, "-m", "uvicorn", "demo_app.app:app", "--port", "8000"],
                                       cwd=ROOT, env={**os.environ, "FAULT": sc["fault"]},
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
         if not wait_for_app():
-            print("✗ App didn't start on :8000")
-            return 1
-        print(f"• app started on :8000 with FAULT={sc['fault']}")
+            raise ScenarioError("App didn't start on :8000")
+        say(f"app started on :8000 with FAULT={sc['fault']}")
 
         codes = []
         for uid in (1, 2, 3, 1, 2, 1):
@@ -81,9 +86,8 @@ def run_scenario(name: str, extra_args: list[str]) -> int:
                 codes.append(requests.get(f"{APP_URL}/users/{uid}", timeout=10).status_code)
             except requests.RequestException:
                 codes.append("ERR")
-        print(f"• sent traffic, status codes: {codes}\n")
-
-        return subprocess.call([PY, "main.py", sc["question"], *extra_args], cwd=ROOT)
+        say(f"sent traffic, status codes: {codes}")
+        yield codes
     finally:
         for p in procs:
             p.terminate()
@@ -92,6 +96,17 @@ def run_scenario(name: str, extra_args: list[str]) -> int:
                 p.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 p.kill()
+
+
+def run_scenario(name: str, extra_args: list[str]) -> int:
+    print(f"\n{'#' * 70}\n# Scenario: {name}\n{'#' * 70}")
+    try:
+        with scenario_env(name, say=lambda m: print(f"• {m}")):
+            print()
+            return subprocess.call([PY, "main.py", SCENARIOS[name]["question"], *extra_args], cwd=ROOT)
+    except ScenarioError as e:
+        print(f"✗ {e}")
+        return 1
 
 
 def main() -> int:

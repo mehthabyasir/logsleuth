@@ -30,7 +30,9 @@ services:
 
   logsleuth:
     build: .
+    command: ["python", "demo.py", "all"]   # the image's default is the web demo (web.py)
     environment:
+      LOGSLEUTH_PROVIDER: ollama
       OLLAMA_HOST: ${OLLAMA_URL:-http://ollama:11434}
       LOGSLEUTH_MODEL: ${LOGSLEUTH_MODEL:-qwen2.5:7b}
     volumes:
